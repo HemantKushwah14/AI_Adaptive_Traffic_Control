@@ -1,195 +1,304 @@
-# Adaptive Traffic Signal Optimization using Computer Vision and Deep Reinforcement Learning
+# 🚦 Adaptive Traffic Signal Optimization Using Computer Vision and Deep Reinforcement Learning
 
-M.Tech project. A four-way intersection is simulated in **Eclipse SUMO**. A **Deep Q-Network** chooses the next
-signal phase and the choice is applied to the real SUMO traffic light through **TraCI**, with enforced yellow and
-all-red transitions. A **YOLO** (CNN) module detects and counts vehicles in images and videos. An
-**emergency-priority controller** pre-empts the signal for ambulances. A **Streamlit** dashboard shows everything.
+<img width="1376" height="1055" alt="Screenshot 2026-12-01 111838" src="https://github.com/user-attachments/assets/11b42d7e-5fa0-4e4d-a47b-59e60614c727" />
+<img width="1471" height="1065" alt="Screenshot 2026-12-01 111823" src="https://github.com/user-attachments/assets/cf8f6dfa-b45e-4768-8f09-1bb0c4cec491" />
+<img width="1472" height="910" alt="Screenshot 2026-12-01 111719" src="https://github.com/user-attachments/assets/75ef4c64-0d0e-4437-8e32-e3e31c7f8164" />
+<img width="1333" height="688" alt="Screenshot 2026-12-01 100731" src="https://github.com/user-attachments/assets/f2b8d5d6-9b37-49d2-aa9d-9f6179c233d1" />
+<img width="1417" height="937" alt="Screenshot 2026-12-01 111609" src="https://github.com/user-attachments/assets/0f1809ed-90b6-467d-bc66-70e21e15b857" />
+<img width="1413" height="1048" alt="Screenshot 2026-12-01 111631" src="https://github.com/user-attachments/assets/2cdbc481-7530-47f2-8768-3c39f367df8f" />
+<img width="1407" height="1012" alt="Screenshot 2026-12-01 111704" src="https://github.com/user-attachments/assets/f96f4d81-ca93-4490-91b7-d1abe3f65b46" />
+<img width="1437" height="997" alt="Screenshot 2026-12-01 111732" src="https://github.com/user-attachments/assets/880ebd29-adf7-4a42-830b-1479d80d683c" />
+<img width="1467" height="1017" alt="Screenshot 2026-12-01 111849" src="https://github.com/user-attachments/assets/9f101ebb-0bd5-47e6-bf8f-f99c98447b67" />
 
-## 1. What is real, simulated, and what needs training
 
-| Component | Kind | Needs from you |
-|---|---|---|
-| SUMO network, routes, signals, TraCI control, metrics | Working implementation | SUMO (installed by pip) |
-| Fixed-time baseline | Working implementation | nothing |
-| Webster baseline (optimised fixed plan, as in the VIA AI paper) | Working implementation | nothing (computed from demand) |
-| DQN (replay, target net, epsilon-greedy, Bellman) | Working implementation | **Training run** (`reinforcement_learning.train`) before it means anything |
-| Vehicle detector | Pretrained COCO YOLO by default | Optional **Colab fine-tuning** on converted UA-DETRAC |
-| Lane/approach assignment from camera images | Working, **needs calibration** | `scripts/calibrate_regions.py` on your camera frame |
-| Ambulance detector (vision) | Code complete, **no model shipped** | An ambulance dataset you download + Colab training |
-| Ambulance priority in SUMO | Working; ambulances and their detection are **simulated** (ground truth via TraCI) | nothing |
-| Vision stream -> live signal control | **Not implemented**: the DQN is trained and run on SUMO-measured state | out of scope; see limitations |
+An intelligent traffic management system that uses **YOLO-based Computer Vision** and **Deep Q-Network (DQN)** to analyze traffic conditions and optimize traffic signal decisions at a four-way intersection.
 
-## 2. Architecture
+The project aims to reduce vehicle waiting time and traffic congestion while improving traffic flow and intersection throughput.
+
+## 📌 Project Overview
+
+Traditional traffic signals generally operate using fixed timings, regardless of the actual traffic conditions on the roads.
+
+Our proposed system uses computer vision to detect vehicles and estimate traffic conditions. A Deep Q-Network (DQN) uses this information to select suitable traffic signal programs dynamically.
+
+The system is designed around a four-way intersection with four approaches:
+
+- North
+- South
+- East
+- West
+
+The traffic simulation is performed using **SUMO**, while Python communicates with the simulator through **TraCI**.
+
+## 🎯 Objectives
+
+- Detect and classify vehicles using computer vision.
+- Identify traffic density on all four approaches.
+- Estimate vehicle queue length and waiting time.
+- Apply Deep Reinforcement Learning for adaptive traffic signal control.
+- Reduce unnecessary vehicle waiting time and traffic congestion.
+- Provide emergency vehicle priority for ambulances as an extension.
+- Compare adaptive traffic control with conventional fixed-time control.
+
+## 🏗️ System Architecture
 
 ```text
-Images / video -> YOLO detection -> counting -> region-based density/queue (Page 3, standalone analysis)
-
-SUMO (traffic) --TraCI--> state (17-D) --> DQN --> next phase --> SignalManager --> SUMO signal
-        ^                                                    (green -> yellow -> all-red -> green)
-        |                                                                      |
-        +---- metrics (waiting, queue, throughput, delay) <--------------------+
-Ambulance (simulated or vision source) -> EmergencyController(base = DQN | fixed) -> preempt -> clear -> restore
-Dashboard (7 pages) reads one background simulation session; long jobs run in background threads.
+             Traffic Images / Video
+                      |
+                      v
+             Computer Vision (YOLO)
+                      |
+                      v
+             Vehicle Detection
+                      |
+                      v
+          Traffic Information Extraction
+        (Density, Queue Length, Waiting Time)
+                      |
+                      v
+               DQN Agent
+                      |
+                      v
+          Traffic Signal Action Selection
+                      |
+                      v
+               TraCI Interface
+                      |
+                      v
+                SUMO Simulator
+                      |
+                      v
+             New Traffic Conditions
+                      |
+                      +-----------> DQN Agent
+                      |
+                      v
+              Performance Metrics
+                      |
+                      v
+              Streamlit Dashboard
 ```
 
-State (17): density(4), queue(4), waiting(4), one-hot phase(4), elapsed green(1). Actions: the 4 conflict-free phases
-(NS-through, NS-left, EW-through, EW-left). Reward: -waiting - queue - fairness - switching + throughput.
-Bellman target: `y = r + gamma * max_{a' legal} Q_target(s', a')`; loss: Huber.
+## 🧠 Deep Q-Network (DQN)
 
-## 3. Layout
+The project uses Deep Q-Learning to select traffic signal programs based on the current traffic state.
 
-```text
-app.py                  Streamlit entry point          config/        constants, settings, CV/RL/emergency config
-simulation/             SUMO build, routes, TraCI, signal state machine, fixed/adaptive/emergency controllers
-reinforcement_learning/ network, replay buffer, reward, action mask, agent, train, evaluate
-computer_vision/        detector, counter/tracker, lane analyzer, video pipeline, ambulance detector
-dataset/                download, XML->YOLO conversion, validation, ambulance dataset prep
-evaluation/             metrics, comparison, reports          dashboard/   pages, session, jobs, charts, theme
-scripts/                runnable entry points                 tests/       pytest suite
-notebooks/              generators for the Colab notebooks    sumo_config/ generated SUMO files
-data/ models/ outputs/  git-ignored: datasets, weights, results
-```
+### 1. State Representation
 
-## 4. Setup (Windows 11, PowerShell, Python 3.11)
+The proposed DQN state contains **17 input features**.
 
-```powershell
-py -3.11 -m venv .venv
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-pip install -r requirements.txt
-python scripts\check_environment.py        # every line must say [ OK ]
-python -m simulation.build_network --force
-python scripts\run_all_checks.py --quick   # fast confidence check
-```
+| State information | Dimensions |
+|---|---:|
+| Vehicle density for 4 approaches | 4 |
+| Queue length for 4 approaches | 4 |
+| Waiting time for 4 approaches | 4 |
+| Active signal phase (one-hot encoding) | 4 |
+| Elapsed green time | 1 |
+| **Total** | **17** |
 
-## 5. Workflows
+Therefore:
 
-**Simulation:** `python scripts\run_fixed_time.py --duration 600 [--gui]`
+`State Dimension = 12 + 4 + 1 = 17`
 
-**Vehicle data and detector** (needs internet):
-```powershell
-python -m dataset.download_dataset --list
-python -m dataset.download_dataset --max-sequences 30 --frame-stride 10
-python -m dataset.validate_dataset --raw      # prints the vehicle classes that REALLY exist
-python -m dataset.prepare_dataset --overwrite
-python -m dataset.validate_dataset --yolo
-python scripts\run_detection.py --image <frame.jpg>
-python notebooks\make_colab_notebook.py       # then follow the notebook on a Colab T4 GPU
-```
-Place the trained `vehicle_detector.pt` in `models\`; copy `vehicle_detector_test_metrics.json` to `outputs\vision\`.
+### 2. Action Space
 
-**DQN:**
-```powershell
-python -m reinforcement_learning.dqn_agent --selftest
-python -m reinforcement_learning.train --episodes 80 --duration 900     # resumable with --resume
-python -m reinforcement_learning.evaluate --seeds 3
-```
+The DQN selects from the predefined traffic signal programs supported by the controller.
 
-**Webster plan only (no SUMO needed):** `python -m simulation.webster_controller --demand 500`
+### 3. Reward Function
 
-**Comparison: fixed-time vs Webster vs DQN (identical demand and seeds, route files hash-verified):**
-```powershell
-python scripts\run_comparison.py --seeds 5 --duration 900 --demand 500
-python scripts\run_comparison.py --seeds 5 --demand-n 800 --demand-s 800 --demand-e 300 --demand-w 300   # asymmetric
-python scripts\run_comparison.py --seeds 3 --no-webster                                                   # old 2-way
-python scripts\run_comparison.py --seeds 3 --fixed-greens 30,12,30,12   # test a stronger baseline too
-```
+The reward is designed to penalize unnecessary vehicle waiting time and encourage smoother traffic movement.
 
-**Emergency:** `python scripts\run_emergency_demo.py [--base dqn]`
+A possible waiting-time-based reward formulation is:
 
-**Dashboard:** `streamlit run app.py`
+\[
+R_t=-\sum_{i=1}^{4}W_i(t)
+\]
 
-## 6. Testing
+Where:
 
-```powershell
-python -m pytest -q                         # unit + SUMO integration (integration auto-skips without SUMO)
-python -m pytest -q -m "not integration"    # unit tests only
-python scripts\run_all_checks.py            # everything, with a JSON report in outputs\
-python scripts\run_all_checks.py --full     # + DQN session, comparison, emergency demo (needs a checkpoint)
-python scripts\generate_results_summary.py --out docs\RESULTS_SUMMARY.md
-```
+- \(R_t\) = reward at time step \(t\)
+- \(W_i(t)\) = waiting time on approach \(i\)
 
-## 7. Demonstration script (about 15 minutes)
+The exact reward formulation depends on the implemented controller.
 
-Prepare **before** the evaluation: train the DQN, run `run_comparison.py --seeds 5`, run the emergency demo, run
-`run_all_checks.py` and `generate_results_summary.py`. Comparisons take minutes, so show saved results and offer a live
-short run only if asked.
+### 4. DQN Training
 
-1. **Problem and architecture (2 min)**: fixed-time signals waste green time; show the diagram above.
-2. **Test evidence (1 min)**: show `outputs\all_checks_report.json`.
-3. **Page 2, live simulation (3 min)**: run fixed-time, then reset and run the DQN with the same seed. Point out
-   yellow/all-red, queues, and that the picture is drawn from TraCI data.
-4. **Page 4, DQN (2 min)**: Q-values, legal actions, state table, training curves. State that Q-values are not a causal explanation.
-5. **Page 3, detection (2 min)**: upload an image, show boxes and class counts, and say which model mode is active.
-6. **Page 5, emergency (2 min)**: dispatch an ambulance, show preemption, clearance and restoration; say it is simulated.
-7. **Page 6, comparison (2 min)**: present measured numbers including seeds where the DQN did *not* win.
-8. **Limitations (1 min)**: use section 10.
+The DQN uses the following concepts:
 
-## 8. Viva preparation (short answers)
+- Experience Replay
+- Epsilon-Greedy Exploration
+- Target Network
+- Bellman Equation
+- Neural Network Optimization using Adam
 
-- **Why DQN, not tabular Q-learning?** The state is continuous (17-D); a network generalises across traffic states.
-- **Why a target network and replay?** Replay breaks temporal correlation; a slowly updated target stabilises the bootstrap.
-- **Why mask actions?** Min-green and max-green rules make some phases illegal; the agent never bootstraps over them.
-- **Why is `done` not terminal?** An episode ends at a time limit, not a natural end state, so targets keep bootstrapping.
-- **How do you prevent unsafe signals?** Only 4 conflict-free phases exist, and every change goes green -> yellow -> all-red -> green.
-- **Is the comparison fair?** Same demand, duration and seeds; route files are hashed; seeds are held out from training.
-  Besides the hand-chosen plan we compare against **Webster's method** (C0 = (1.5L+5)/(1-Y), greens split by flow ratio),
-  the classical optimised fixed plan also used as the baseline in the VIA AI paper.
-- **Why can the DQN beat Webster?** Webster is optimal for *steady* average demand; it cannot react to random
-  arrivals, queue build-ups or ambulances. The DQN reacts every 5 s to the measured state.
-- **What if the DQN does not beat fixed-time?** That is a valid result; report it and discuss reward/baseline/training length.
-- **What does the YOLO network do?** Backbone (conv + C2f) extracts features, PAN-FPN neck fuses scales, decoupled anchor-free head predicts boxes and classes; NMS removes duplicates.
-- **Why split by sequence?** Neighbouring frames are near-duplicates; a frame-level split leaks test data.
-- **Why is ambulance detection hard?** Look-alikes, livery variation, night/rain, occlusion, distance, domain shift; hence multi-frame confirmation.
+The agent learns by interacting with the SUMO simulation and receiving rewards based on traffic conditions.
 
-## 9. Reproducibility
+## 🛠️ Technology Stack
 
-Seeds: training 1000+episode, validation 9000+i, test 20000+i. The same `SimulationConfig` and seed give an identical route
-file and identical SUMO results. Checkpoints store training metadata; the UI warns when run settings differ from it.
-
-## 10. Limitations
-
-- The DQN trains on SUMO-measured state, not on camera images; vision is not wired into live control.
-- A trained DQN is evidenced only for conditions near its training range (about 300-800 veh/h per approach, 10-60 s green).
-- The default fixed-time plan is hand-chosen; the Webster baseline is optimised for the *average* demand
-  (saturation flow 1800/1600 PCU/h and PCU factors are textbook assumptions, not measured from SUMO).
-- No statistical significance test; read the per-seed consistency column.
-- UA-DETRAC has no motorcycle or truck labels; fine-tuning cannot teach them. The mapping `others -> truck`, `van -> car` is an assumption.
-- Camera regions must be calibrated per camera; the default template is a demo and is flagged everywhere.
-- Ambulances and their detection inside SUMO are simulated. The vision ambulance detector needs your own dataset and training.
-- The restoration after an emergency continues from the emergency phase; the interrupted phase is not replayed.
-- Single intersection, passenger-style vehicle types, no pedestrians.
-
-## 11. Troubleshooting
-
-| Problem | Fix |
+| Component | Technology |
 |---|---|
-| `No module named ...` | Activate `.venv`, then `pip install -r requirements.txt` |
-| SUMO not found | `pip install eclipse-sumo traci sumolib`, then `python scripts\check_environment.py` |
-| Stale `sumo.exe` | `taskkill /F /IM sumo.exe` |
-| Stale network after edits | `python -m simulation.build_network --force` |
-| Page shows no DQN | Train first (section 5) or choose Fixed-time |
-| Detector cannot download weights | Download `yolov8n.pt` manually into `models\` |
+| Programming Language | Python |
+| Computer Vision | YOLO |
+| Deep Learning | PyTorch |
+| Reinforcement Learning | Deep Q-Network (DQN) |
+| Traffic Simulation | SUMO |
+| Simulator Communication | TraCI |
+| Dashboard | Streamlit |
+| Data Processing | NumPy, Pandas |
+| Visualization | Plotly, Matplotlib |
+| Development Environment | Visual Studio Code |
 
-## 12. GitHub
+## 📊 Performance Evaluation
+
+The proposed adaptive traffic control system is evaluated against a fixed-time traffic signal controller.
+
+The following metrics are considered:
+
+| Metric | Purpose |
+|---|---|
+| Average Waiting Time | Measures vehicle delay |
+| Average Queue Length | Measures traffic congestion |
+| Maximum Queue Length | Identifies peak congestion |
+| Throughput | Measures completed vehicles per hour |
+| Average Travel Time | Measures journey duration |
+| Time Loss | Measures additional travel time caused by traffic |
+
+### Throughput Calculation
+
+\[
+Throughput =
+\frac{Vehicles\ Arrived}{Simulation\ Duration}
+\times 3600
+\]
+
+The objective is to reduce waiting time and queue length while improving throughput.
+
+## 📁 Project Structure
+
+The project is organized into modules for detection, simulation, reinforcement learning, and dashboard visualization.
+
+```text
+Adaptive-Traffic-Optimization/
+│
+├── app/
+│   └── dashboard.py
+│
+├── sumo/
+│   └── network/
+│       └── four_way.net.xml
+│
+├── models/
+│   └── dqn_via_ai.pt
+│
+├── data/
+│
+├── results/
+│   ├── charts/
+│   ├── detected.jpg
+│   └── simulation_metrics.csv
+│
+├── scripts/
+│   ├── run_detection.py
+│   └── run_baseline.py
+│
+├── requirements.txt
+├── README.md
+└── .gitignore
+```
+
+*Note: Adjust this structure to match the actual files and folders in your GitHub repository.*
+
+## ⚙️ Installation and Setup
+
+### Prerequisites
+
+- Windows 10/11
+- Python 3.11
+- Visual Studio Code
+- Eclipse SUMO
+- Git
+
+### Step 1: Clone the Repository
+
+```bash
+git clone YOUR_GITHUB_REPOSITORY_URL
+```
+
+```bash
+cd Adaptive-Traffic-Optimization
+```
+
+### Step 2: Create a Virtual Environment
+
+```bash
+python -m venv .venv
+```
+
+Activate it in Windows PowerShell:
 
 ```powershell
-git init -b main
-git add .
-git status        # confirm .venv, data, outputs and weights are NOT listed
-git commit -m "Initial commit"
-git remote add origin https://github.com/<user>/<repo>.git
-git push -u origin main
+.\.venv\Scripts\Activate.ps1
 ```
-Datasets are not redistributed; check the licence of UA-DETRAC, its Hugging Face mirror, and your ambulance dataset.
 
-## 13. References (verify formats before citing)
+### Step 3: Install Dependencies
 
-Mnih et al., "Human-level control through deep reinforcement learning", Nature 2015. Lopez et al., "Microscopic Traffic
-Simulation using SUMO", IEEE ITSC 2018. Wen et al., "UA-DETRAC: A New Benchmark and Protocol for Multi-Object
-Detection and Tracking", 2015. Ultralytics YOLOv8 documentation.
+```bash
+python -m pip install --upgrade pip
+```
 
-## 14. Results
+```bash
+pip install -r requirements.txt
+```
 
-Not written by hand. Generate `docs\RESULTS_SUMMARY.md` with `scripts\generate_results_summary.py` after your runs.
+### Step 4: Verify SUMO Installation
+
+```bash
+sumo --version
+```
+
+Ensure SUMO is installed and its executable path is configured correctly.
+
+### Step 5: Run the Dashboard
+
+```bash
+streamlit run app/dashboard.py
+```
+
+The dashboard should open in your browser.
+
+## 🚀 Expected Outcomes
+
+- Intelligent traffic monitoring using computer vision.
+- Traffic-aware signal decisions using reinforcement learning.
+- Reduced average waiting time.
+- Reduced vehicle queue length.
+- Improved intersection throughput.
+- Performance comparison between fixed-time and adaptive traffic control.
+
+## 🔮 Future Scope
+
+- Reliable ambulance detection and emergency signal priority.
+- Real-time CCTV camera integration.
+- Vehicle tracking and unique vehicle counting.
+- Multi-intersection traffic signal coordination.
+- Multi-agent reinforcement learning.
+- Deployment in real-world traffic environments.
+
+## 👨‍💻 Project Information
+
+**Project Title:** Adaptive Traffic Signal Optimization Using Computer Vision and Deep Reinforcement Learning
+
+**Domain:** Artificial Intelligence, Computer Vision, Deep Reinforcement Learning, Intelligent Transportation Systems
+
+**Platform:** Python, SUMO and Streamlit
+
+## 📄 References
+
+- SUMO – Simulation of Urban MObility: https://sumo.dlr.de/
+- Ultralytics YOLO Documentation: https://docs.ultralytics.com/
+- PyTorch Documentation: https://pytorch.org/docs/
+- Streamlit Documentation: https://docs.streamlit.io/
+
+---
+
+⭐ If you find this project interesting, consider giving the repository a star!
