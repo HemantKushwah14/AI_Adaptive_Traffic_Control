@@ -1,5 +1,5 @@
 """Turn a downloaded ambulance dataset (YOLO format, e.g. a Roboflow export) into a clean
-SINGLE-CLASS dataset: data/ambulance_yolo.
+SINGLE-CLASS dataset: data/ambulance_yolo (or, with --all-classes, a multi-class one).
 
 Handles: source train/valid/test folders or flat folders, polygon labels (-> boxes), content-hash
 de-duplication across splits (no exact-duplicate leakage), optional hard negatives from your
@@ -7,6 +7,7 @@ DETRAC YOLO dataset (vehicles that are NOT ambulances).
 
     python -m dataset.prepare_ambulance_dataset --list-classes
     python -m dataset.prepare_ambulance_dataset --ambulance-classes ambulance --overwrite
+    python -m dataset.prepare_ambulance_dataset --all-classes --exclude-classes siren --drop-if-only siren --overwrite
     python -m dataset.prepare_ambulance_dataset --negatives-from data\\detrac_yolo --max-negatives 400 --overwrite
 """
 from __future__ import annotations
@@ -63,8 +64,26 @@ def split_of(img: Path, src: Path) -> Optional[str]:
     return None
 
 
-def parse_label(path: Path, keep_ids: Set[int]) -> Tuple[List[str], int]:
-    """Return (single-class YOLO lines, malformed count). Polygons become bounding boxes."""
+def source_ids(path: Path) -> Set[int]:
+    """Class ids present in a label file (malformed lines ignored)."""
+    out: Set[int] = set()
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        parts = raw.split()
+        if parts:
+            try:
+                out.add(int(float(parts[0])))
+            except ValueError:
+                pass
+    return out
+
+
+def parse_label(path: Path, keep_ids: Set[int],
+                id_map: Optional[Dict[int, int]] = None) -> Tuple[List[str], int]:
+    """Return (YOLO lines, malformed count). Polygons become bounding boxes.
+
+    Single-class mode (id_map None): every id in keep_ids becomes class 0.
+    Multi-class mode: only ids in id_map are kept and renumbered with it.
+    """
     lines, bad = [], 0
     for raw in path.read_text(encoding="utf-8").splitlines():
         parts = raw.split()
@@ -73,8 +92,14 @@ def parse_label(path: Path, keep_ids: Set[int]) -> Tuple[List[str], int]:
         try:
             cid = int(float(parts[0]))
             vals = [float(x) for x in parts[1:]]
-            if cid not in keep_ids:
-                continue
+            if id_map is None:
+                if cid not in keep_ids:
+                    continue
+                new_id = 0
+            else:
+                if cid not in id_map:
+                    continue
+                new_id = id_map[cid]
             if len(vals) == 4:
                 cx, cy, w, h = vals
                 x1, y1, x2, y2 = cx - w / 2, cy - h / 2, cx + w / 2, cy + h / 2
@@ -86,7 +111,7 @@ def parse_label(path: Path, keep_ids: Set[int]) -> Tuple[List[str], int]:
             x1, y1, x2, y2 = max(0.0, x1), max(0.0, y1), min(1.0, x2), min(1.0, y2)
             if x2 - x1 <= 0 or y2 - y1 <= 0:
                 raise ValueError("degenerate box")
-            lines.append(f"0 {(x1 + x2) / 2:.6f} {(y1 + y2) / 2:.6f} {x2 - x1:.6f} {y2 - y1:.6f}")
+            lines.append(f"{new_id} {(x1 + x2) / 2:.6f} {(y1 + y2) / 2:.6f} {x2 - x1:.6f} {y2 - y1:.6f}")
         except ValueError:
             bad += 1
     return lines, bad
@@ -128,7 +153,9 @@ def sample_negatives(neg_dir: Path, max_n: int, seed: int) -> Dict[str, List[Pat
 
 
 def prepare(src: Path, out: Path, keep_names: Set[str], keep_ids_opt: Optional[Set[int]],
-            negatives_from: Optional[Path], max_negatives: int, seed: int, overwrite: bool) -> dict:
+            negatives_from: Optional[Path], max_negatives: int, seed: int, overwrite: bool,
+            all_classes: bool = False, exclude_names: Optional[Set[str]] = None,
+            drop_if_only_names: Optional[Set[str]] = None) -> dict:
     if not src.exists():
         raise FileNotFoundError(f"{src} not found.")
     id2name = load_names(src)
@@ -141,16 +168,50 @@ def prepare(src: Path, out: Path, keep_names: Set[str], keep_ids_opt: Optional[S
         if not keep_ids:
             raise ValueError(f"None of {sorted(keep_names)} appear in source classes {id2name}. "
                              "Use --ambulance-classes or --ambulance-ids.")
+
+    def ids_named(wanted: Optional[Set[str]]) -> Set[int]:
+        if not wanted:
+            return set()
+        if not id2name:
+            raise ValueError("Class names are needed (data.yaml) for --exclude-classes / --drop-if-only.")
+        found = {i for i, n in id2name.items() if n.strip().lower() in wanted}
+        missing = wanted - {id2name[i].strip().lower() for i in found}
+        if missing:
+            raise ValueError(f"Classes {sorted(missing)} not in source classes {id2name}.")
+        return found
+
+    exclude_ids = ids_named(exclude_names)
+    drop_ids = ids_named(drop_if_only_names)
+    if exclude_ids & keep_ids:
+        raise ValueError("An ambulance class cannot also be excluded.")
+
+    # Multi-class: keep every source class except the excluded ones, renumbered 0..n-1.
+    id_map: Optional[Dict[int, int]] = None
+    if all_classes:
+        if not id2name:
+            raise ValueError("--all-classes needs class names from data.yaml.")
+        kept_src = sorted(i for i in id2name if i not in exclude_ids)
+        id_map = {old: new for new, old in enumerate(kept_src)}
+        out_names = {id_map[old]: id2name[old] for old in kept_src}
+        amb_new_ids = {id_map[i] for i in keep_ids}
+    else:
+        out_names = {0: "ambulance"}
+        amb_new_ids = {0}
     images = sorted(p for p in src.rglob("*") if p.suffix.lower() in IMG_EXT)
     if not images:
         raise ValueError(f"No images under {src}")
 
-    skipped_unlabelled, recs = 0, []
+    skipped_unlabelled, dropped_ambiguous, recs = 0, 0, []
     for img in images:
         lbl = label_for(img)
         if lbl is None:
             skipped_unlabelled += 1
             continue
+        if drop_ids:
+            present = source_ids(lbl)
+            if present & drop_ids and not present & keep_ids:
+                dropped_ambiguous += 1
+                continue    # e.g. only a siren boxed: an ambulance may be visible but unlabelled
         dg = hashlib.md5(img.read_bytes()).hexdigest()
         sp = split_of(img, src)
         if sp is None:
@@ -177,17 +238,20 @@ def prepare(src: Path, out: Path, keep_names: Set[str], keep_ids_opt: Optional[S
         (out / "images" / sp).mkdir(parents=True, exist_ok=True)
         (out / "labels" / sp).mkdir(parents=True, exist_ok=True)
 
-    stats = {sp: {"images": 0, "positive_images": 0, "negative_images": 0, "boxes": 0} for sp in ORDER}
+    stats = {sp: {"images": 0, "positive_images": 0, "negative_images": 0, "boxes": 0, "all_boxes": 0}
+             for sp in ORDER}
     bad_total = 0
     for sp, img, lbl, dg in kept:
-        lines, bad = parse_label(lbl, keep_ids)
+        lines, bad = parse_label(lbl, keep_ids, id_map)
         bad_total += bad
+        n_amb = sum(1 for ln in lines if int(ln.split()[0]) in amb_new_ids)
         stem = f"{img.stem}_{dg[:8]}"
         shutil.copy2(img, out / "images" / sp / f"{stem}{img.suffix.lower()}")
         (out / "labels" / sp / f"{stem}.txt").write_text("\n".join(lines) + ("\n" if lines else ""))
         stats[sp]["images"] += 1
-        stats[sp]["boxes"] += len(lines)
-        stats[sp]["positive_images" if lines else "negative_images"] += 1
+        stats[sp]["boxes"] += n_amb
+        stats[sp]["all_boxes"] += len(lines)
+        stats[sp]["positive_images" if n_amb else "negative_images"] += 1
 
     neg_added = 0
     if negatives_from:
@@ -209,16 +273,22 @@ def prepare(src: Path, out: Path, keep_names: Set[str], keep_ids_opt: Optional[S
 
     (out / "data.yaml").write_text(yaml.safe_dump(
         {"path": str(out.resolve()), "train": "images/train", "val": "images/val",
-         "test": "images/test", "names": {0: "ambulance"}}, sort_keys=False))
+         "test": "images/test", "names": out_names}, sort_keys=False))
     warnings = []
     if not had_source_splits:
         warnings.append("Source had no train/val/test folders; split by content hash. Near-duplicate "
                         "frames (video, augmentation) can still leak between splits.")
     if dup_dropped:
         warnings.append(f"{dup_dropped} exact-duplicate images were dropped (evaluation splits kept clean).")
+    if dropped_ambiguous:
+        warnings.append(f"{dropped_ambiguous} images were dropped because they contained only "
+                        f"{sorted(drop_if_only_names or [])} boxes and no ambulance box.")
     if skipped_unlabelled:
         warnings.append(f"{skipped_unlabelled} images without a label file were skipped.")
-    report = {"source_classes": id2name, "kept_source_class_ids": sorted(keep_ids), "splits": stats,
+    report = {"source_classes": id2name, "kept_source_class_ids": sorted(keep_ids),
+              "mode": "multi-class" if all_classes else "single-class", "output_classes": out_names,
+              "excluded_classes": sorted(exclude_names or []),
+              "dropped_ambiguous_images": dropped_ambiguous, "splits": stats,
               "negatives_added": neg_added, "malformed_label_lines": bad_total, "warnings": warnings,
               "seed": seed}
     (out / "prepare_report.json").write_text(json.dumps(report, indent=2))
@@ -237,13 +307,26 @@ def main() -> int:
     p.add_argument("--max-negatives", type=int, default=400)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--overwrite", action="store_true")
+    p.add_argument("--all-classes", action="store_true",
+                   help="keep every source class (renumbered) instead of a single ambulance class; "
+                        "the detector still reports only classes whose name contains 'ambulance'")
+    p.add_argument("--exclude-classes", default="",
+                   help="comma-separated source class names to drop entirely (with --all-classes), e.g. siren")
+    p.add_argument("--drop-if-only", default="",
+                   help="comma-separated class names: skip images that contain these but NO ambulance box, "
+                        "e.g. siren (ambulance probably visible but unlabelled)")
     a = p.parse_args()
     if a.list_classes:
         return list_classes(a.src)
     try:
         ids = {int(x) for x in a.ambulance_ids.split(",")} if a.ambulance_ids else None
         names = {x.strip().lower() for x in a.ambulance_classes.split(",") if x.strip()}
-        rep = prepare(a.src, a.out, names, ids, a.negatives_from, a.max_negatives, a.seed, a.overwrite)
+        excl = {x.strip().lower() for x in a.exclude_classes.split(",") if x.strip()}
+        drop = {x.strip().lower() for x in a.drop_if_only.split(",") if x.strip()}
+        if excl and not a.all_classes:
+            raise ValueError("--exclude-classes only makes sense with --all-classes.")
+        rep = prepare(a.src, a.out, names, ids, a.negatives_from, a.max_negatives, a.seed, a.overwrite,
+                      a.all_classes, excl, drop)
     except (FileNotFoundError, FileExistsError, ValueError) as exc:
         print(f"ERROR: {exc}")
         return 1

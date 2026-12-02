@@ -76,8 +76,26 @@ def _controller_card(snap: dict) -> str:
                 f'<div class="muted" style="margin-top:6px">{d["stats"]["decisions"]} decisions · {d["stats"]["switches"]} switches · '
                 f'{d["stats"]["overrides"]} safety overrides · ε = 0 (greedy)</div>')
         return ui.card("DQN decision", body)
-    return ui.card("Fixed-time plan", '<div class="muted">Constant green durations for NS-through, NS-left, EW-through, EW-left '
-                                      '(35 / 10 / 35 / 10 s by default). No learning is involved.</div>')
+    plan = snap.get("plan") or {}
+    greens = plan.get("greens")
+    names = ["NS-through", "NS-left", "EW-through", "EW-left"]
+    rows = ""
+    if greens:
+        ratios = plan.get("flow_ratios") or [None] * 4
+        rows = ui.html_table(["Phase", "Green"] + (["Flow ratio y"] if plan.get("flow_ratios") else []),
+                             [(n, f"{g:.0f} s") + ((f"{y:.3f}",) if plan.get("flow_ratios") else ())
+                              for n, g, y in zip(names, greens, ratios)])
+    if snap["controller"] == "webster":
+        cyc, big_y, lost = float(plan.get("cycle_s", 0)), float(plan.get("Y", 0)), float(plan.get("lost_time_s", 0))
+        pills = (ui.pill(f"cycle {cyc:.0f} s", "purple") + " " + ui.pill(f"Y = {big_y:.2f}", "blue") + " "
+                 + ui.pill(f"L = {lost:.0f} s", "blue"))
+        head = ('<div class="muted">Optimised fixed plan from <b>Webster&#39;s formula</b> '
+                'C<sub>0</sub> = (1.5L + 5) / (1 − Y), greens split by flow ratio. Same plan every cycle; no learning.</div>'
+                f'<div style="margin-top:6px">{pills}</div>')
+        notes = "".join(f'<div class="muted" style="margin-top:4px">⚠ {ui.esc(n)}</div>' for n in plan.get("notes", []))
+        return ui.card("Webster plan", head + f'<div style="margin-top:8px">{rows}</div>' + notes)
+    return ui.card("Fixed-time plan", '<div class="muted">Hand-chosen constant green durations (change them on Page 7). '
+                                      'No learning is involved.</div>' + (f'<div style="margin-top:8px">{rows}</div>' if rows else ""))
 
 
 def _stats_cards(snap: dict) -> None:

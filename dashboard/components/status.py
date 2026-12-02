@@ -55,7 +55,17 @@ def system_status() -> List[Dict]:
         cal = False
     out.append(_item("regions", "Camera lane regions", "ok" if cal else "warn",
                      "calibrated" if cal else "uncalibrated (per-approach vision counts not meaningful)"))
-    has_cmp = (COMPARISON_DIR / "latest" / "report.json").exists()
-    out.append(_item("compare", "Comparison report", "ok" if has_cmp else "warn",
-                     "available" if has_cmp else "none yet - run scripts\\run_comparison.py"))
+    rep_file = COMPARISON_DIR / "latest" / "report.json"
+    has_cmp = rep_file.exists()
+    detail = "none yet - run scripts\\run_comparison.py"
+    if has_cmp:
+        try:
+            ctrls = json.loads(rep_file.read_text(encoding="utf-8")).get("controllers", ["fixed_time", "dqn"])
+        except (OSError, ValueError):
+            ctrls = []
+        detail = "available (" + " vs ".join({"fixed_time": "fixed-time", "webster": "Webster", "dqn": "DQN"}.get(c, c)
+                                             for c in ctrls) + ")"
+        if "webster" not in ctrls:
+            detail += " - re-run to add Webster"
+    out.append(_item("compare", "Comparison report", "ok" if has_cmp else "warn", detail))
     return out

@@ -14,12 +14,13 @@ from config.settings import GENERATED_DIR, ensure_dirs
 from dashboard.components import ui
 from dashboard.jobs import format_events, parse_events
 from dashboard.session import SessionState
-from dashboard.sim_settings import CONTROLLERS, SPEED_OPTIONS, build_sim_config, default_settings
+from dashboard.sim_settings import CONTROLLERS, SPEED_OPTIONS, build_sim_config, default_settings, webster_plan_for
 from dashboard.state import get_session, get_settings, save_settings
 from reinforcement_learning.dqn_agent import CheckpointError
 from simulation.adaptive_controller import AdaptiveController
 from simulation.fixed_time_controller import FixedTimeController
 from simulation.route_generator import generate_routes
+from simulation.webster_controller import greens_text, plan_table
 
 PRESETS = {
     "Light (250 each)": {a: 250.0 for a in APPROACHES},
@@ -46,6 +47,40 @@ def _apply_preset(demand: dict) -> None:
 def _reset_defaults() -> None:
     save_settings(default_settings())
     _bump()
+
+
+def _use_webster_as_fixed(greens) -> None:
+    get_settings()["fixed_greens"] = tuple(float(g) for g in greens)
+    _bump()
+
+
+def _webster_section(cur: dict) -> None:
+    with st.container(border=True):
+        st.markdown("**Webster-optimised plan for the current demand** (the 'Webster' controller and the comparison use this)")
+        try:
+            plan = webster_plan_for(cur)
+        except ValueError as exc:
+            ui.alert(str(exc), "red", "Cannot compute the Webster plan", preformatted=True)
+            return
+        ui.kpi_grid([
+            dict(label="Webster greens", value=ui.esc(greens_text(plan.greens)), sub="NS-thr / NS-left / EW-thr / EW-left (s)",
+                 accent="purple", icon="🧮"),
+            dict(label="Cycle length", value=ui.fmt(plan.cycle_s, 0, " s"), sub=f"formula C0 = {plan.webster_cycle_s:.1f} s",
+                 accent="blue", icon="🔁"),
+            dict(label="Flow ratio sum Y", value=ui.fmt(plan.Y, 3), sub=ui.pill("over capacity" if plan.oversaturated else "below capacity",
+                                                                                "red" if plan.oversaturated else "green"),
+                 accent="red" if plan.oversaturated else "green", icon="📊"),
+            dict(label="Your fixed plan", value=ui.esc(greens_text(cur["fixed_greens"])), sub="hand-chosen (s)", accent="amber", icon="✋"),
+        ], cols=4)
+        st.dataframe(plan_table(plan), use_container_width=True, hide_index=True)
+        st.caption(f"C0 = (1.5·L + 5)/(1 − Y) with L = {plan.lost_time_s:.0f} s lost time ({plan.lost_per_phase_s:.0f} s per phase), "
+                   f"saturation flow {plan.params['sat_flow_through_pcu']:.0f} PCU/h (through) / {plan.params['sat_flow_turn_pcu']:.0f} (turns), "
+                   f"PCU factor {plan.pcu_factor} for the vehicle mix. Greens are split by flow ratio and clamped to "
+                   f"{cur['min_green']}-{cur['max_green']} s.")
+        for n in plan.notes:
+            ui.alert(n, "amber")
+        st.button("Use Webster greens as the fixed-time plan", on_click=_use_webster_as_fixed, args=(plan.greens,),
+                  help="Copies the Webster greens into the fixed-time fields above (optional).")
 
 
 def _checkpoints() -> List[Path]:
@@ -135,5 +170,6 @@ def render() -> None:
                 notices.append("Decision interval differs from the 5 s used in DQN training.")
             for n in notices:
                 ui.alert(n, "amber", "Compatibility notice")
+    _webster_section(get_settings())
     with st.expander("Current settings"):
         st.json(json.loads(json.dumps(cur, default=str)))

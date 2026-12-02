@@ -39,8 +39,10 @@ def build_markdown(result: ComparisonResult, generated_at: Optional[str] = None)
     cfg = result.config
     imp = result.improvement_table()
     ck = result.checkpoint
+    wp = result.webster_plan
+    title = "Fixed-time vs Webster vs DQN" if result.has_webster else "Fixed-time vs DQN"
     lines = [
-        "# Fixed-time vs DQN traffic signal control - comparison report", "",
+        f"# {title} traffic signal control - comparison report", "",
         f"Generated: {generated_at or datetime.now().isoformat(timespec='seconds')}", "",
         "## Setup", "",
         f"- Simulated duration per run: {cfg['duration']} s",
@@ -51,20 +53,38 @@ def build_markdown(result: ComparisonResult, generated_at: Optional[str] = None)
         f"all-red {cfg['all_red_time']} s",
         f"- Seeds (identical for both controllers, route files hash-verified): {result.seeds}",
         f"- Fixed-time green plan (phases NS_THROUGH, NS_LEFT, EW_THROUGH, EW_LEFT): {result.fixed_greens} s",
+    ]
+    if wp:
+        lines += [
+            f"- Webster plan (same phase order): {wp['greens']} s | cycle {wp['cycle_s']} s "
+            f"(formula C0 = {wp['webster_cycle_s']} s) | Y = {wp['Y']} | lost time L = {wp['lost_time_s']} s | "
+            f"PCU factor {wp['pcu_factor']}",
+            "  - Webster's method: C0 = (1.5 L + 5) / (1 - Y); green split proportional to the critical flow "
+            "ratio y = q / s of each phase; greens clamped to the min/max green limits.",
+        ] + [f"  - Note: {n}" for n in wp.get("notes", [])]
+    lines += [
         f"- DQN checkpoint: `{ck.get('checkpoint')}` | episodes trained: {ck.get('episodes_trained')} | "
         f"trained at: {ck.get('trained_at')}",
         "", "## Results (mean over seeds, measured from SUMO via TraCI)", "",
-        "Improvement % is positive when the DQN is better (higher throughput, lower everything else).", "",
+        "Improvement % is positive when the DQN is better (higher throughput, lower everything else). "
+        "`improvement_%` compares the DQN with fixed-time; `improvement_vs_webster_%` with Webster.", "",
         df_to_markdown(imp), "",
+        "## Summary table (VIA AI paper style, mean over seeds)", "",
+        df_to_markdown(result.paper_style_table()), "",
         "## Context (mean over seeds)", "", df_to_markdown(result.context_table()), "",
         "## Per-seed improvement % (positive = DQN better)", "",
         df_to_markdown(result.per_seed_improvement()), "",
     ]
+    if result.has_webster:
+        lines += ["## Per-seed improvement % of the DQN over Webster (positive = DQN better)", "",
+                  df_to_markdown(result.per_seed_improvement("webster", "dqn")), ""]
     if result.warnings:
         lines += ["## Compatibility warnings", ""] + [f"- {w}" for w in result.warnings] + [""]
     lines += [
         "## Limitations", "",
         "- Results apply only to the demand, duration and seeds listed above.",
+        "- The fixed-time plan is hand-chosen; the Webster plan is the classical optimised fixed plan "
+        "(computed from the average demand, so it cannot react to fluctuations)." if result.has_webster else
         "- The fixed-time plan is a hand-chosen baseline, not an optimised one; a stronger baseline "
         "may reduce the measured improvement.",
         "- Average travel time covers only vehicles that arrived; check the context table for "
@@ -92,6 +112,11 @@ def save_report(result: ComparisonResult, out_root: Optional[Path] = None) -> Di
     result.improvement_table().to_csv(paths["improvement"])
     result.per_seed_improvement().to_csv(paths["per_seed"])
     result.context_table().to_csv(paths["context"])
+    paths["paper_style"] = run_dir / "paper_style.csv"
+    result.paper_style_table().to_csv(paths["paper_style"])
+    if result.has_webster:
+        paths["per_seed_webster"] = run_dir / "per_seed_improvement_vs_webster.csv"
+        result.per_seed_improvement("webster", "dqn").to_csv(paths["per_seed_webster"])
     paths["json"].write_text(json.dumps({"generated_at": generated, **result.to_dict()},
                                         indent=2, default=str), encoding="utf-8")
     paths["markdown"].write_text(build_markdown(result, generated), encoding="utf-8")
@@ -108,9 +133,15 @@ def load_latest(root: Optional[Path] = None) -> Optional[Dict]:
     d = (Path(root) if root else COMPARISON_DIR) / "latest"
     if not (d / "report.json").exists():
         return None
+    def optional_csv(name: str) -> Optional[pd.DataFrame]:
+        f = d / name
+        return pd.read_csv(f, index_col=0) if f.exists() else None
+
     try:
         return {
             "dir": d,
+            "per_seed_webster": optional_csv("per_seed_improvement_vs_webster.csv"),
+            "paper_style": optional_csv("paper_style.csv"),
             "report": json.loads((d / "report.json").read_text(encoding="utf-8")),
             "summaries": pd.read_csv(d / "summaries.csv"),
             "timeseries": pd.read_csv(d / "timeseries.csv"),

@@ -11,8 +11,9 @@ from config.settings import SimulationConfig
 from simulation.adaptive_controller import AdaptiveController
 from simulation.emergency_controller import EmergencyController
 from simulation.fixed_time_controller import FixedTimeController
+from simulation.webster_controller import WebsterController, WebsterPlan, compute_webster_plan
 
-CONTROLLERS = {"fixed_time": "Fixed-time (baseline)", "dqn": "DQN (adaptive)"}
+CONTROLLERS = {"fixed_time": "Fixed-time (baseline)", "webster": "Webster (optimised fixed)", "dqn": "DQN (adaptive)"}
 SPEED_OPTIONS = {"1×": 1.0, "2×": 2.0, "5×": 5.0, "10×": 10.0, "20×": 20.0, "Max": 0.0}
 
 
@@ -61,7 +62,14 @@ def make_controller(settings: Dict[str, Any], cfg: SimulationConfig
         warns = base.compatibility_warnings(cfg)
     elif kind == "fixed_time":
         base = FixedTimeController(tuple(settings.get("fixed_greens", (35, 10, 35, 10))))
+    elif kind == "webster":
+        base = WebsterController.from_config(cfg)
+        warns = [f"Webster: {n}" for n in base.plan.notes if "capacity" in n]
     else:
         raise ValueError(f"Unknown controller '{kind}'")
     ctrl = EmergencyController(base, enabled=bool(settings.get("emergency_priority", True)))
     return base, ctrl, warns
+
+def webster_plan_for(settings: Dict[str, Any]) -> WebsterPlan:
+    """Webster plan for the current dashboard settings (raises ValueError on invalid settings)."""
+    return compute_webster_plan(build_sim_config(settings))

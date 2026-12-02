@@ -150,18 +150,30 @@ class VehicleDetector:
 
 
 # --------------------------------------------------------------------------- #
+def draw_scale(frame: np.ndarray) -> float:
+    """Drawing scale so boxes/labels stay readable after the image is shrunk for display.
+    1.0 for images up to ~1280 px on the long side, larger for big photos (6000 px -> ~4.7)."""
+    return max(1.0, max(frame.shape[:2]) / 1280.0)
+
+
 def draw_detections(frame: np.ndarray, detections: Sequence[Detection],
                     thickness: int = 2) -> np.ndarray:
-    """Return a copy of `frame` with labelled boxes."""
+    """Return a copy of `frame` with labelled boxes. Line width and text size scale with the
+    image resolution, so high-resolution photos still show readable boxes."""
     out = frame.copy()
+    s = draw_scale(frame)
+    th_line = max(1, int(round(thickness * s)))
+    font_scale = 0.5 * s
+    font_th = max(1, int(round(s)))
+    pad = max(2, int(round(2 * s)))
     for d in detections:
         color = CLASS_COLORS_BGR.get(d.label, DEFAULT_COLOR_BGR)
         p1, p2 = (int(d.x1), int(d.y1)), (int(d.x2), int(d.y2))
-        cv2.rectangle(out, p1, p2, color, thickness)
+        cv2.rectangle(out, p1, p2, color, th_line)
         text = f"{d.label} {d.confidence:.2f}"
-        (tw, th), base = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
-        y0 = max(p1[1], th + base + 2)
-        cv2.rectangle(out, (p1[0], y0 - th - base - 2), (p1[0] + tw + 4, y0), color, -1)
-        cv2.putText(out, text, (p1[0] + 2, y0 - base - 1), cv2.FONT_HERSHEY_SIMPLEX, 0.5,
-                    (0, 0, 0), 1, cv2.LINE_AA)
+        (tw, th), base = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, font_scale, font_th)
+        y0 = max(p1[1], th + base + pad)
+        cv2.rectangle(out, (p1[0], y0 - th - base - pad), (p1[0] + tw + 2 * pad, y0), color, -1)
+        cv2.putText(out, text, (p1[0] + pad, y0 - base - pad // 2), cv2.FONT_HERSHEY_SIMPLEX, font_scale,
+                    (0, 0, 0), font_th, cv2.LINE_AA)
     return out

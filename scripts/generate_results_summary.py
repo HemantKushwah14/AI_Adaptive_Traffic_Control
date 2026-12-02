@@ -80,7 +80,7 @@ def section_dqn() -> List[str]:
 
 
 def section_comparison() -> List[str]:
-    out = ["## Fixed-time vs DQN (held-out seeds, identical demand)", ""]
+    out = ["## Fixed-time vs Webster vs DQN (held-out seeds, identical demand)", ""]
     try:
         data = load_latest()
     except ValueError as exc:
@@ -91,11 +91,21 @@ def section_comparison() -> List[str]:
     out += [f"- Generated: {rep.get('generated_at')} | seeds: {rep['seeds']} | {cfg['duration']} s per run",
             f"- Demand (veh/h): {cfg['demand_vph']} | green limits {cfg['min_green']}-{cfg['max_green']} s",
             f"- Fixed-time plan (s): {rep['fixed_greens']} | DQN checkpoint: {rep['checkpoint'].get('checkpoint')} "
-            f"({rep['checkpoint'].get('episodes_trained')} training episodes)", ""]
+            f"({rep['checkpoint'].get('episodes_trained')} training episodes)"]
+    wp = rep.get("webster_plan")
+    if wp:
+        out += [f"- Webster plan (s): {wp['greens']} | cycle {wp['cycle_s']} s (formula C0 = {wp['webster_cycle_s']} s) | "
+                f"Y = {wp['Y']} | L = {wp['lost_time_s']} s"]
+    out += [""]
+    if data.get("paper_style") is not None:
+        out += ["Summary table (VIA AI paper style, mean over seeds):", "",
+                df_to_markdown(data["paper_style"].round(2)), ""]
     out += [f"> WARNING: {w}" for w in rep.get("warnings", [])]
     out += ["Improvement is positive when the DQN is better.", "", df_to_markdown(data["improvement"].round(2)), "",
-            "Per-seed improvement %:", "", df_to_markdown(data["per_seed"].round(1)), "",
+            "Per-seed improvement % (DQN vs fixed-time):", "", df_to_markdown(data["per_seed"].round(1)), "",
             "Context (mean over seeds):", "", df_to_markdown(data["context"].round(1)), ""]
+    if data.get("per_seed_webster") is not None:
+        out += ["Per-seed improvement % (DQN vs Webster):", "", df_to_markdown(data["per_seed_webster"].round(1)), ""]
     return out
 
 

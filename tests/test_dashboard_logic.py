@@ -109,3 +109,14 @@ def test_vehicle_polygon_size_and_anchor(angle):
 def test_vehicle_heading_north_extends_south_of_front():
     poly = vehicle_polygon(0.0, 0.0, 0.0, 4.5, 1.8, 1.0)
     assert max(p[1] for p in poly) == pytest.approx(0.0) and min(p[1] for p in poly) == pytest.approx(-4.5)
+
+def test_make_controller_webster():
+    from simulation.webster_controller import WebsterController
+    from dashboard.sim_settings import CONTROLLERS, webster_plan_for
+    s = default_settings()
+    s.update(controller="webster", emergency_priority=True)
+    cfg = build_sim_config(s)
+    base, ctrl, warns = make_controller(s, cfg)
+    assert isinstance(base, WebsterController) and ctrl.enabled is True and warns == []
+    assert "webster" in CONTROLLERS
+    assert webster_plan_for(s).greens == base.plan.greens

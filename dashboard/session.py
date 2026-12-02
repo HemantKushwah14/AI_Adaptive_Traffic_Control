@@ -310,6 +310,8 @@ class SimulationSession:
                     "throughput_avg_vph": len(fin) / (t / 3600.0) if t > 0 else 0.0,
                     "phase_switches": si["phase_switches"]},
             "emergency": ctrl.status(env), "dqn": dqn, "summary": self.final_summary,
+            "plan": base.plan_info() if hasattr(base, "plan_info") else
+            ({"greens": list(base.green_times)} if isinstance(base, FixedTimeController) else None),
             "dispatched": list(self.dispatched),
         }
         self._last_snap_wall = time.perf_counter()

@@ -3,6 +3,7 @@
     python scripts\\run_emergency_demo.py
     python scripts\\run_emergency_demo.py --events "100:N:straight,260:E:left" --duration 600 --seed 7
     python scripts\\run_emergency_demo.py --base dqn            (needs models\\dqn\\best.pt or last.pt)
+    python scripts\\run_emergency_demo.py --base webster        (Webster-optimised fixed plan)
     python scripts\\run_emergency_demo.py --gui
 
 Ambulances here are EXPLICITLY SIMULATED vehicles; the "detection" is the SUMO vehicle type
@@ -30,6 +31,7 @@ from simulation.emergency_controller import EmergencyController  # noqa: E402
 from simulation.fixed_time_controller import FixedTimeController  # noqa: E402
 from simulation.sumo_environment import SumoEnvironment  # noqa: E402
 from simulation.traci_controller import SimulationError  # noqa: E402
+from simulation.webster_controller import WebsterController  # noqa: E402
 
 KPIS = ["avg_waiting_time_s", "avg_queue_length", "throughput_veh_per_hour", "avg_travel_time_s",
         "avg_stopped_vehicles", "total_delay_s"]
@@ -60,7 +62,7 @@ def run_scenario(cfg: SimulationConfig, base, enabled: bool, label: str, args):
 
 def main() -> int:
     p = argparse.ArgumentParser(description="Emergency priority demo (with vs without priority).")
-    p.add_argument("--base", choices=["fixed", "dqn"], default="fixed")
+    p.add_argument("--base", choices=["fixed", "webster", "dqn"], default="fixed")
     p.add_argument("--checkpoint", type=Path, default=None)
     p.add_argument("--events", default=",".join(f"{t:g}:{a}:{m}" for t, a, m in DEFAULT_SCENARIO))
     p.add_argument("--duration", type=int, default=600)
@@ -78,8 +80,13 @@ def main() -> int:
         cfg = SimulationConfig.with_uniform_demand(a.demand, duration=a.duration, seed=a.seed,
                                                    emergency_events=events, gui=a.gui)
         cfg.validate()
-        make_base = (lambda: FixedTimeController()) if a.base == "fixed" else \
-            (lambda ck=AdaptiveController.from_checkpoint(a.checkpoint): ck)
+        if a.base == "fixed":
+            make_base = lambda: FixedTimeController()  # noqa: E731
+        elif a.base == "webster":
+            make_base = lambda: WebsterController.from_config(cfg)  # noqa: E731
+            print(make_base().plan.summary())
+        else:
+            make_base = (lambda ck=AdaptiveController.from_checkpoint(a.checkpoint): ck)
         print(f"Scenario: base={a.base} | duration {cfg.duration}s | demand {a.demand:.0f} veh/h/approach | "
               f"seed {cfg.seed}\nSimulated ambulances (time, approach, movement): {events}")
         print("Detection source: simulation_ground_truth (SIMULATED, not computer vision)\n")

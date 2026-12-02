@@ -20,6 +20,7 @@ from simulation.adaptive_controller import AdaptiveController
 from simulation.emergency_controller import EmergencyController
 from simulation.fixed_time_controller import FixedTimeController
 from simulation.sumo_environment import SumoEnvironment
+from simulation.webster_controller import WebsterController
 from utils.logging_utils import get_logger
 
 log = get_logger(__name__)
@@ -127,8 +128,9 @@ def format_events(events: Sequence[Tuple[float, str, str]]) -> str:
 # Job targets
 # --------------------------------------------------------------------------- #
 def comparison_target(job: BackgroundJob, cfg: SimulationConfig, checkpoint: Optional[Path],
-                      seeds: Sequence[int], greens: Sequence[float]) -> dict:
-    result = compare_controllers(cfg, checkpoint, seeds, greens, progress_cb=job.report)
+                      seeds: Sequence[int], greens: Sequence[float], include_webster: bool = True) -> dict:
+    result = compare_controllers(cfg, checkpoint, seeds, greens, progress_cb=job.report,
+                                 include_webster=include_webster)
     paths = save_report(result)
     return {"dir": str(paths["dir"]), "warnings": result.warnings}
 
@@ -152,6 +154,8 @@ def emergency_target(job: BackgroundJob, cfg: SimulationConfig, base_kind: str,
                      buffer_s: float, max_hold: float) -> dict:
     if base_kind == "dqn":
         base = AdaptiveController.from_checkpoint(checkpoint)
+    elif base_kind == "webster":
+        base = WebsterController.from_config(cfg)
     else:
         base = FixedTimeController(tuple(greens))
     job.report(0, 2, "Run 1/2: WITHOUT priority")

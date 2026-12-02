@@ -1,6 +1,6 @@
-# Adaptive Traffic Signal Optimization using CV, DQN and Deep Reinforcement Learning
+# Adaptive Traffic Signal Optimization using Computer Vision and Deep Reinforcement Learning
 
-A four-way intersection is simulated in **Eclipse SUMO**. A **Deep Q-Network** chooses the next
+M.Tech project. A four-way intersection is simulated in **Eclipse SUMO**. A **Deep Q-Network** chooses the next
 signal phase and the choice is applied to the real SUMO traffic light through **TraCI**, with enforced yellow and
 all-red transitions. A **YOLO** (CNN) module detects and counts vehicles in images and videos. An
 **emergency-priority controller** pre-empts the signal for ambulances. A **Streamlit** dashboard shows everything.
@@ -11,6 +11,7 @@ all-red transitions. A **YOLO** (CNN) module detects and counts vehicles in imag
 |---|---|---|
 | SUMO network, routes, signals, TraCI control, metrics | Working implementation | SUMO (installed by pip) |
 | Fixed-time baseline | Working implementation | nothing |
+| Webster baseline (optimised fixed plan, as in the VIA AI paper) | Working implementation | nothing (computed from demand) |
 | DQN (replay, target net, epsilon-greedy, Bellman) | Working implementation | **Training run** (`reinforcement_learning.train`) before it means anything |
 | Vehicle detector | Pretrained COCO YOLO by default | Optional **Colab fine-tuning** on converted UA-DETRAC |
 | Lane/approach assignment from camera images | Working, **needs calibration** | `scripts/calibrate_regions.py` on your camera frame |
@@ -85,9 +86,13 @@ python -m reinforcement_learning.train --episodes 80 --duration 900     # resuma
 python -m reinforcement_learning.evaluate --seeds 3
 ```
 
-**Comparison (identical demand and seeds, route files hash-verified):**
+**Webster plan only (no SUMO needed):** `python -m simulation.webster_controller --demand 500`
+
+**Comparison: fixed-time vs Webster vs DQN (identical demand and seeds, route files hash-verified):**
 ```powershell
 python scripts\run_comparison.py --seeds 5 --duration 900 --demand 500
+python scripts\run_comparison.py --seeds 5 --demand-n 800 --demand-s 800 --demand-e 300 --demand-w 300   # asymmetric
+python scripts\run_comparison.py --seeds 3 --no-webster                                                   # old 2-way
 python scripts\run_comparison.py --seeds 3 --fixed-greens 30,12,30,12   # test a stronger baseline too
 ```
 
@@ -105,16 +110,50 @@ python scripts\run_all_checks.py --full     # + DQN session, comparison, emergen
 python scripts\generate_results_summary.py --out docs\RESULTS_SUMMARY.md
 ```
 
-## 7. Reproducibility
+## 7. Demonstration script (about 15 minutes)
+
+Prepare **before** the evaluation: train the DQN, run `run_comparison.py --seeds 5`, run the emergency demo, run
+`run_all_checks.py` and `generate_results_summary.py`. Comparisons take minutes, so show saved results and offer a live
+short run only if asked.
+
+1. **Problem and architecture (2 min)**: fixed-time signals waste green time; show the diagram above.
+2. **Test evidence (1 min)**: show `outputs\all_checks_report.json`.
+3. **Page 2, live simulation (3 min)**: run fixed-time, then reset and run the DQN with the same seed. Point out
+   yellow/all-red, queues, and that the picture is drawn from TraCI data.
+4. **Page 4, DQN (2 min)**: Q-values, legal actions, state table, training curves. State that Q-values are not a causal explanation.
+5. **Page 3, detection (2 min)**: upload an image, show boxes and class counts, and say which model mode is active.
+6. **Page 5, emergency (2 min)**: dispatch an ambulance, show preemption, clearance and restoration; say it is simulated.
+7. **Page 6, comparison (2 min)**: present measured numbers including seeds where the DQN did *not* win.
+8. **Limitations (1 min)**: use section 10.
+
+## 8. Viva preparation (short answers)
+
+- **Why DQN, not tabular Q-learning?** The state is continuous (17-D); a network generalises across traffic states.
+- **Why a target network and replay?** Replay breaks temporal correlation; a slowly updated target stabilises the bootstrap.
+- **Why mask actions?** Min-green and max-green rules make some phases illegal; the agent never bootstraps over them.
+- **Why is `done` not terminal?** An episode ends at a time limit, not a natural end state, so targets keep bootstrapping.
+- **How do you prevent unsafe signals?** Only 4 conflict-free phases exist, and every change goes green -> yellow -> all-red -> green.
+- **Is the comparison fair?** Same demand, duration and seeds; route files are hashed; seeds are held out from training.
+  Besides the hand-chosen plan we compare against **Webster's method** (C0 = (1.5L+5)/(1-Y), greens split by flow ratio),
+  the classical optimised fixed plan also used as the baseline in the VIA AI paper.
+- **Why can the DQN beat Webster?** Webster is optimal for *steady* average demand; it cannot react to random
+  arrivals, queue build-ups or ambulances. The DQN reacts every 5 s to the measured state.
+- **What if the DQN does not beat fixed-time?** That is a valid result; report it and discuss reward/baseline/training length.
+- **What does the YOLO network do?** Backbone (conv + C2f) extracts features, PAN-FPN neck fuses scales, decoupled anchor-free head predicts boxes and classes; NMS removes duplicates.
+- **Why split by sequence?** Neighbouring frames are near-duplicates; a frame-level split leaks test data.
+- **Why is ambulance detection hard?** Look-alikes, livery variation, night/rain, occlusion, distance, domain shift; hence multi-frame confirmation.
+
+## 9. Reproducibility
 
 Seeds: training 1000+episode, validation 9000+i, test 20000+i. The same `SimulationConfig` and seed give an identical route
 file and identical SUMO results. Checkpoints store training metadata; the UI warns when run settings differ from it.
 
-## 8. Limitations
+## 10. Limitations
 
 - The DQN trains on SUMO-measured state, not on camera images; vision is not wired into live control.
 - A trained DQN is evidenced only for conditions near its training range (about 300-800 veh/h per approach, 10-60 s green).
-- The default fixed-time plan is hand-chosen, not optimised; a stronger baseline can shrink the measured gain.
+- The default fixed-time plan is hand-chosen; the Webster baseline is optimised for the *average* demand
+  (saturation flow 1800/1600 PCU/h and PCU factors are textbook assumptions, not measured from SUMO).
 - No statistical significance test; read the per-seed consistency column.
 - UA-DETRAC has no motorcycle or truck labels; fine-tuning cannot teach them. The mapping `others -> truck`, `van -> car` is an assumption.
 - Camera regions must be calibrated per camera; the default template is a demo and is flagged everywhere.
@@ -122,7 +161,7 @@ file and identical SUMO results. Checkpoints store training metadata; the UI war
 - The restoration after an emergency continues from the emergency phase; the interrupted phase is not replayed.
 - Single intersection, passenger-style vehicle types, no pedestrians.
 
-## 9. Troubleshooting
+## 11. Troubleshooting
 
 | Problem | Fix |
 |---|---|
@@ -133,7 +172,7 @@ file and identical SUMO results. Checkpoints store training metadata; the UI war
 | Page shows no DQN | Train first (section 5) or choose Fixed-time |
 | Detector cannot download weights | Download `yolov8n.pt` manually into `models\` |
 
-## 10. GitHub
+## 12. GitHub
 
 ```powershell
 git init -b main
@@ -145,12 +184,12 @@ git push -u origin main
 ```
 Datasets are not redistributed; check the licence of UA-DETRAC, its Hugging Face mirror, and your ambulance dataset.
 
-## 11. References (verify formats before citing)
+## 13. References (verify formats before citing)
 
 Mnih et al., "Human-level control through deep reinforcement learning", Nature 2015. Lopez et al., "Microscopic Traffic
 Simulation using SUMO", IEEE ITSC 2018. Wen et al., "UA-DETRAC: A New Benchmark and Protocol for Multi-Object
 Detection and Tracking", 2015. Ultralytics YOLOv8 documentation.
 
-## 12. Results
+## 14. Results
 
 Not written by hand. Generate `docs\RESULTS_SUMMARY.md` with `scripts\generate_results_summary.py` after your runs.

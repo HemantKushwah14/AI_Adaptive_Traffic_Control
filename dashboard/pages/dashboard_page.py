@@ -9,6 +9,7 @@ from dashboard.session import SessionState
 from dashboard.sim_settings import CONTROLLERS
 from dashboard.state import get_session, goto
 from dashboard.visualizations import charts
+from evaluation.reports import load_latest
 
 STATE_TONE = {"IDLE": ("blue", "Idle"), "RUNNING": ("green", "Running"), "PAUSED": ("amber", "Paused"),
               "FINISHED": ("cyan", "Finished"), "STOPPED": ("amber", "Stopped"), "ERROR": ("red", "Error")}
@@ -104,6 +105,37 @@ def _charts(sess) -> None:
         st.plotly_chart(charts.throughput_chart(df), use_container_width=True, config=charts.PLOT_CONFIG, key="d_thr")
 
 
+def _latest_comparison() -> None:
+    """Headline of the latest saved comparison (fixed-time vs Webster vs DQN)."""
+    try:
+        data = load_latest()
+    except ValueError:
+        return
+    if data is None:
+        return
+    imp = data["improvement"]
+    wait = next((i for i in imp.index if i.startswith("Average waiting")), None)
+    if wait is None:
+        return
+    keys = [k for k in ("fixed_time", "webster", "dqn") if k in imp.columns and imp[k].notna().any()]
+    names = {"fixed_time": ("Fixed-time", "amber", "✋"), "webster": ("Webster", "purple", "🧮"), "dqn": ("DQN", "cyan", "🧠")}
+    items = []
+    for k in keys:
+        sub = "measured mean over seeds"
+        if k == "dqn":
+            sub = f'{float(imp.loc[wait, "improvement_%"]):+.1f}% vs fixed-time'
+            if "improvement_vs_webster_%" in imp.columns and imp["improvement_vs_webster_%"].notna().any():
+                sub += f' · {float(imp.loc[wait, "improvement_vs_webster_%"]):+.1f}% vs Webster'
+        elif k == "webster" and "webster_vs_fixed_%" in imp.columns:
+            sub = f'{float(imp.loc[wait, "webster_vs_fixed_%"]):+.1f}% vs fixed-time'
+        name, accent, icon = names[k]
+        items.append(dict(label=f"{name}: avg waiting", value=ui.fmt(float(imp.loc[wait, k]), 1, " s"), sub=ui.esc(sub),
+                          accent=accent, icon=icon))
+    st.markdown("**Latest controller comparison** (positive % = DQN better; details on Performance Comparison)")
+    ui.kpi_grid(items, cols=len(items))
+    st.button("📈  Open Performance Comparison", on_click=goto, args=("Performance Comparison",), key="d_open_cmp")
+
+
 def render() -> None:
     ui.page_header("Control Center", "Adaptive traffic-signal optimisation with computer vision and deep reinforcement learning",
                    "📊")
@@ -125,3 +157,4 @@ def render() -> None:
         _charts(sess)
 
     live()
+    _latest_comparison()

@@ -6,20 +6,14 @@ from __future__ import annotations
 import dataclasses
 from pathlib import Path
 
-import numpy as np
-import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from computer_vision.ambulance_detector import (HELP, LIMITATIONS, AmbulanceDetector,
-                                                AmbulanceDetectorUnavailableError, locate_sightings)
-from computer_vision.detector import draw_detections
-from computer_vision.lane_analyzer import LaneAnalyzer, load_or_default
-from computer_vision.video_processor import decode_image_bytes
-from config.constants import APPROACH_NAMES, LANE_INDEX, PHASE_NAMES
+from config.constants import APPROACH_NAMES
 from config.emergency_config import (DEFAULT_CLEARANCE_BUFFER_S, DEFAULT_DETECTION_RANGE_M,
                                      DEFAULT_MAX_HOLD_S, DEFAULT_SCENARIO)
 from dashboard.components import ui
+from dashboard.pages.ambulance_vision import render_vision_section
 from dashboard.jobs import JobState, emergency_target, format_events, get_emergency_job, parse_events
 from dashboard.session import SessionState
 from dashboard.sim_settings import build_sim_config
@@ -29,17 +23,9 @@ from dashboard.visualizations import charts
 from evaluation.emergency_report import load_latest_emergency
 from reinforcement_learning.dqn_agent import CheckpointError
 from simulation.adaptive_controller import default_checkpoint_path
-from simulation.emergency_controller import required_phase
 
 MODES = ["NORMAL", "PREEMPTING", "EMERGENCY_GREEN", "RECOVERY"]
 MODE_TONE = {"NORMAL": "green", "PREEMPTING": "amber", "EMERGENCY_GREEN": "red", "RECOVERY": "blue"}
-
-
-@st.cache_resource(show_spinner=False)
-def _amb_detector() -> AmbulanceDetector:
-    d = AmbulanceDetector()
-    d.load()
-    return d
 
 
 # ------------------------------------------------------------------ live status
@@ -116,8 +102,11 @@ def _scenario_runner(settings: dict) -> None:
                                   value=format_events(DEFAULT_SCENARIO), key="em_events")
         duration = c[1].number_input("Duration (s)", 120, 3600, 600, 60, key="em_dur")
         seed = c[2].number_input("Seed", 0, 1_000_000, int(settings["seed"]), key="em_seed")
-        base_kind = c[3].selectbox("Base controller", ["fixed", "dqn"], index=1 if settings["controller"] == "dqn" else 0,
-                                   format_func=lambda k: "Fixed-time" if k == "fixed" else "DQN", key="em_base")
+        kinds = ["fixed", "webster", "dqn"]
+        default_kind = {"dqn": "dqn", "webster": "webster"}.get(settings["controller"], "fixed")
+        base_kind = c[3].selectbox("Base controller", kinds, index=kinds.index(default_kind),
+                                   format_func=lambda k: {"fixed": "Fixed-time", "webster": "Webster", "dqn": "DQN"}[k],
+                                   key="em_base")
         d = st.columns(3)
         rng = d[0].slider("Detection range (m)", 50, 250, int(DEFAULT_DETECTION_RANGE_M), 10, key="em_rng")
         buf = d[1].slider("Clearance buffer (s)", 0, 10, int(DEFAULT_CLEARANCE_BUFFER_S), key="em_buf")
@@ -195,41 +184,8 @@ def _scenario_results() -> None:
 
 
 # ------------------------------------------------------------------ vision detector
-def _vision_section() -> None:
-    with st.expander("📷  Ambulance detection from an image (separately trained model)"):
-        ui.alert("  ·  ".join(LIMITATIONS), "amber", "Limitations of visual ambulance detection")
-        if not AmbulanceDetector().available():
-            ui.alert(HELP.format(path="models\\ambulance_detector.pt"), "blue",
-                     "Ambulance model not trained yet (no substitute is used)", preformatted=True)
-            return
-        up = st.file_uploader("Upload a road image", type=["jpg", "jpeg", "png"], key="amb_up")
-        conf = st.slider("Confidence threshold", 0.30, 0.90, 0.50, 0.05, key="amb_conf")
-        if st.button("Detect ambulances", disabled=up is None, key="amb_run"):
-            try:
-                det = _amb_detector()
-                det.conf = conf
-                analyzer = LaneAnalyzer(load_or_default())
-                img = decode_image_bytes(up.getvalue())
-                dets = det.predict(img)
-                sights = locate_sightings(dets, img.shape, analyzer)
-                st.image(draw_detections(analyzer.draw_overlay(img), dets), channels="BGR", use_column_width=True)
-                if not sights:
-                    st.info("No ambulance detected above the threshold.")
-                rows = []
-                for s in sights:
-                    ph = "—"
-                    if s.approach:
-                        ph = PHASE_NAMES[required_phase(s.approach, LANE_INDEX["straight"] if s.lane_index is None else s.lane_index)]
-                    rows.append({"confidence": round(s.confidence, 3), "approach": s.approach or "outside regions",
-                                 "lane": s.lane_index, "would request phase": ph})
-                if rows:
-                    st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
-                if sights and not sights[0].calibrated:
-                    ui.alert("Regions are uncalibrated: the approach above is not meaningful.", "amber")
-                st.caption("A single frame is not confirmed (the controller requires several confirming frames). This result is NOT "
-                           "connected to the running SUMO scene, which has no camera.")
-            except (AmbulanceDetectorUnavailableError, ValueError) as exc:
-                ui.alert(str(exc), "red", "Detection failed", preformatted=True)
+def _vision_section(sess) -> None:
+    render_vision_section(sess)
 
 
 def render() -> None:
@@ -248,4 +204,4 @@ def render() -> None:
     _scenario_runner(settings)
     _scenario_results()
     st.markdown("### Vision-based ambulance detection")
-    _vision_section()
+    _vision_section(sess)

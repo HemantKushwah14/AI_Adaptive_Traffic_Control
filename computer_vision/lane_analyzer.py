@@ -196,6 +196,8 @@ class LaneAnalyzer:
 
     def draw_overlay(self, frame: np.ndarray, analysis: Optional[TrafficAnalysis] = None) -> np.ndarray:
         h, w = frame.shape[:2]
+        s = max(1.0, max(h, w) / 1280.0)          # keep lines/labels readable on large photos
+        lw, fs = max(2, int(round(2 * s))), 0.8 * s
         out = frame.copy()
         layer = frame.copy()
         for a, r in self.config.approaches.items():
@@ -205,14 +207,16 @@ class LaneAnalyzer:
         for a, r in self.config.approaches.items():
             col = APPROACH_COLORS[a]
             poly = self._px(r.polygon, w, h).astype(np.int32)
-            cv2.polylines(out, [poly], True, col, 2)
+            cv2.polylines(out, [poly], True, col, lw)
             if r.queue_zone:
-                cv2.polylines(out, [self._px(r.queue_zone, w, h).astype(np.int32)], True, col, 1, cv2.LINE_AA)
+                cv2.polylines(out, [self._px(r.queue_zone, w, h).astype(np.int32)], True, col,
+                              max(1, lw // 2), cv2.LINE_AA)
             anchor = tuple(int(v) for v in poly.reshape(-1, 2).mean(axis=0))
             label = a if analysis is None else f"{a}: {analysis.counts[a]}"
-            cv2.putText(out, label, anchor, cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 3, cv2.LINE_AA)
-            cv2.putText(out, label, anchor, cv2.FONT_HERSHEY_SIMPLEX, 0.8, col, 1, cv2.LINE_AA)
+            cv2.putText(out, label, anchor, cv2.FONT_HERSHEY_SIMPLEX, fs, (255, 255, 255),
+                        max(3, int(round(3 * s))), cv2.LINE_AA)
+            cv2.putText(out, label, anchor, cv2.FONT_HERSHEY_SIMPLEX, fs, col, max(1, int(round(s))), cv2.LINE_AA)
         if not self.config.calibrated:
-            cv2.putText(out, "UNCALIBRATED REGIONS", (10, h - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.6,
-                        (0, 0, 255), 2, cv2.LINE_AA)
+            cv2.putText(out, "UNCALIBRATED REGIONS", (int(10 * s), h - int(12 * s)), cv2.FONT_HERSHEY_SIMPLEX,
+                        0.6 * s, (0, 0, 255), max(2, int(round(2 * s))), cv2.LINE_AA)
         return out

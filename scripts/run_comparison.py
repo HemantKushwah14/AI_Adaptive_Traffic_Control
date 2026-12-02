@@ -1,6 +1,7 @@
-"""Phase 5 milestone: DQN vs fixed-time on identical SUMO demand.
+"""Phase 5 milestone: DQN vs Webster vs fixed-time on identical SUMO demand.
 
-    python scripts\\run_comparison.py --seeds 3 --duration 900 --demand 500
+    python scripts\\run_comparison.py --seeds 5 --duration 900 --demand 500
+    python scripts\\run_comparison.py --seeds 3 --no-webster          (old two-way comparison)
     python scripts\\run_comparison.py --checkpoint models\\dqn\\last.pt --duration 600 --seeds 2
     python scripts\\run_comparison.py --demand-n 800 --demand-s 800 --demand-e 300 --demand-w 300
     python scripts\\run_comparison.py --fixed-greens 30,12,30,12
@@ -18,12 +19,13 @@ from config.rl_config import TEST_SEED_BASE  # noqa: E402
 from config.settings import SimulationConfig, SumoNotFoundError  # noqa: E402
 from evaluation.compare import ComparisonError, compare_controllers  # noqa: E402
 from evaluation.reports import save_report  # noqa: E402
+from simulation.webster_controller import compute_webster_plan  # noqa: E402
 from reinforcement_learning.dqn_agent import CheckpointError  # noqa: E402
 from simulation.traci_controller import SimulationError  # noqa: E402
 
 
 def main() -> int:
-    p = argparse.ArgumentParser(description="Compare fixed-time and DQN control on identical demand.")
+    p = argparse.ArgumentParser(description="Compare fixed-time, Webster and DQN control on identical demand.")
     p.add_argument("--checkpoint", type=Path, default=None, help="default: models/dqn/best.pt, else last.pt")
     p.add_argument("--seeds", type=int, default=3, help="number of seeds (1..20)")
     p.add_argument("--base-seed", type=int, default=TEST_SEED_BASE)
@@ -36,6 +38,7 @@ def main() -> int:
     p.add_argument("--decision-interval", type=int, default=5)
     p.add_argument("--fixed-greens", default="35,10,35,10",
                    help="fixed-time greens for NS_THROUGH,NS_LEFT,EW_THROUGH,EW_LEFT (seconds)")
+    p.add_argument("--no-webster", action="store_true", help="skip the Webster baseline")
     p.add_argument("--no-save", action="store_true")
     a = p.parse_args()
 
@@ -61,7 +64,10 @@ def main() -> int:
         def progress(done: int, total: int, msg: str) -> None:
             print(f"[{done}/{total}] {msg}")
 
-        result = compare_controllers(cfg, a.checkpoint, seeds, greens, progress)
+        if not a.no_webster:
+            print(compute_webster_plan(cfg).summary())
+        result = compare_controllers(cfg, a.checkpoint, seeds, greens, progress,
+                                     include_webster=not a.no_webster)
     except (CheckpointError, SumoNotFoundError, SimulationError, ComparisonError,
             FileNotFoundError, ValueError) as exc:
         print(f"ERROR: {exc}")
@@ -71,12 +77,22 @@ def main() -> int:
           f"(episodes trained: {result.checkpoint['episodes_trained']})")
     for w in result.warnings:
         print(f"WARNING: {w}")
-    print("\n=== Mean over seeds (measured from SUMO; improvement > 0 means DQN is better) ===")
-    print(result.improvement_table().round(2).to_string())
+    imp = result.improvement_table()
+    print("\n=== Summary (VIA AI paper style, mean over seeds) ===")
+    print(result.paper_style_table().round(2).to_string())
+    print("\n=== DQN vs fixed-time (improvement > 0 means DQN is better) ===")
+    print(imp[["fixed_time", "dqn", "improvement_%", "dqn_better_in_seeds"]].round(2).to_string())
+    if result.has_webster:
+        print("\n=== DQN vs Webster (improvement > 0 means DQN is better) ===")
+        print(imp[["webster", "dqn", "improvement_vs_webster_%", "dqn_better_than_webster_in_seeds",
+                   "webster_vs_fixed_%"]].round(2).to_string())
     print("\n=== Context (mean over seeds) ===")
     print(result.context_table().round(1).to_string())
     print("\n=== Per-seed improvement % ===")
     print(result.per_seed_improvement().round(1).to_string())
+    if result.has_webster:
+        print("\n=== Per-seed improvement % of DQN over Webster ===")
+        print(result.per_seed_improvement("webster", "dqn").round(1).to_string())
     if not a.no_save:
         paths = save_report(result)
         print(f"\nSaved report to {paths['dir']}\n  (also copied to outputs\\comparison\\latest)")
